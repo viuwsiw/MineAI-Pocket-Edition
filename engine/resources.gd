@@ -2,10 +2,10 @@ extends RefCounted
 
 const TILE := 16
 const MAX_IMAGE_BYTES := 1024 * 1024
-const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand"]
+const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand", "log_oak", "leaves_oak"]
 const PALETTE := [
 	Color("#64aa76"), Color("#598875"), Color("#93624d"),
-	Color("#8193aa"), Color("#e5ba79")
+	Color("#8193aa"), Color("#e5ba79"), Color("#9b704d"), Color("#3d8953")
 ]
 
 var atlas: ImageTexture
@@ -77,6 +77,6 @@ func _fallback(index: int) -> Image:
 			image.set_pixel(x, y, Color(base.r * shade, base.g * shade, base.b * shade))
 	return image
 
-func uv(index: int, corner: Vector2) -> Vector2:
+static func uv(index: int, corner: Vector2) -> Vector2:
 	var pixel := Vector2(index * TILE, 0) + Vector2(0.5, 0.5) + corner * (TILE - 1)
 	return pixel / Vector2(TILE * KEYS.size(), TILE)

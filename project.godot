@@ -2,8 +2,9 @@ config_version=5
 
 [application]
 config/name="Voxel Foundry"
+config/icon="res://assets/icon.png"
 run/main_scene="res://main.tscn"
-config/version="0.1.0-alpha"
+config/version="0.2.0-alpha"
 
 [display]
 window/size/viewport_width=960
@@ -19,3 +20,4 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="mobile"
 rendering_device/driver.ios="metal"
 environment/defaults/default_clear_color=Color(0.13, 0.19, 0.27, 1)
+textures/vram_compression/import_etc2_astc=true

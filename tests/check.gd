@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Terrain = preload("res://engine/terrain.gd")
+const Generator = preload("res://engine/world_generator.gd")
+const ChunkStream = preload("res://engine/chunk_stream.gd")
 const Resources = preload("res://engine/resources.gd")
 const Scene = preload("res://main.tscn")
 
@@ -15,13 +17,7 @@ func check(condition: bool, label: String) -> void:
 		printerr("FAIL: ", label)
 
 func _run() -> void:
-	var start := Time.get_ticks_usec()
-	var cells := Terrain.sample()
-	var data := Terrain.mesh_data(cells)
-	print("Sample: %d blocks, %d faces, %.2f ms" % [
-		cells.size(), data.vertices.size() / 6, (Time.get_ticks_usec() - start) / 1000.0
-	])
-	check(Terrain.sample() == cells, "stable sample")
+	_test_generation()
 	var single := Terrain.mesh_data({Vector3i.ZERO: 0})
 	var pair := Terrain.mesh_data({Vector3i.ZERO: 0, Vector3i.RIGHT: 3})
 	check(single.vertices.size() == 36, "six exposed faces")
@@ -34,11 +30,14 @@ func _run() -> void:
 	_test_pack()
 	var scene := Scene.instantiate()
 	root.add_child(scene)
-	var deadline := Time.get_ticks_msec() + 2000
-	while scene.faces == 0 and Time.get_ticks_msec() < deadline:
-		await process_frame
-	check(scene.faces == data.vertices.size() / 6, "worker mesh installed on main thread")
-	check(scene.terrain.mesh != null and scene.camera.current, "primary scene has mesh and active camera")
+	var started_loading := Time.get_ticks_usec()
+	var target_count := (ChunkStream.RADIUS * 2 + 1) ** 2
+	await _wait_for_chunks(scene, target_count)
+	var initial: Dictionary = scene.stream.chunks.get(Vector2i.ZERO, {})
+	check(not initial.is_empty() and scene.camera.current, "primary scene has origin mesh and active camera")
+	print("Initial streaming: %d chunks, %d faces, %.2f ms" % [
+		scene.stream.chunks.size(), scene.stream.faces, (Time.get_ticks_usec() - started_loading) / 1000.0
+	])
 	scene._run_command("pause")
 	var tick: int = scene.ticks
 	await create_timer(0.15).timeout
@@ -59,6 +58,36 @@ func _run() -> void:
 	scene._unhandled_input(press)
 	scene._unhandled_input(drag)
 	check(scene.angle < angle, "touch drag rotates camera")
+	var original_focus: Vector2 = scene.focus
+	drag.screen_relative = Vector2(0, 60)
+	scene._unhandled_input(drag)
+	check(scene.focus.distance_to(original_focus) > 5.0, "vertical swipe travels across world")
+	scene._input(InputEventScreenTouch.new())
+	scene._run_command("goto -513 1024")
+	await process_frame
+	await process_frame
+	var remote := Vector2i(-33, 64)
+	check(not scene.stream.chunks.has(Vector2i.ZERO), "old chunks are unloaded after jump")
+	scene._run_command("seed -42")
+	await _wait_for_chunks(scene, target_count)
+	check(scene.stream.chunks.has(remote), "negative-coordinate chunk loads")
+	if scene.stream.chunks.has(remote):
+		check(scene.stream.chunks[remote].sections == Generator.new(-42).generate(remote).sections, "in-flight pre-seed work is discarded")
+	scene._run_command("seed 2147483648")
+	check(scene.world_seed == -42, "out-of-range seed rejected")
+	scene._run_command("seed 2026")
+	scene._run_command("goto 0 0")
+	await _wait_for_chunks(scene, target_count)
+	if scene.stream.chunks.has(Vector2i.ZERO) and not initial.is_empty():
+		check(scene.stream.chunks[Vector2i.ZERO].sections == initial.sections, "revisited chunks reproduce stored blocks")
+	scene._run_command("cruise")
+	await create_timer(0.2).timeout
+	check(scene.focus.length() > 0.1, "cruise moves focus")
+	scene._run_command("cruise")
+	var face_total := 0
+	for entry: Dictionary in scene.stream.chunks.values():
+		face_total += entry.faces
+	check(face_total == scene.stream.faces, "face counters match resident chunks")
 	if DisplayServer.get_name() != "headless":
 		var started := Time.get_ticks_usec()
 		var frames := Engine.get_process_frames()
@@ -81,9 +110,65 @@ func _run() -> void:
 	scene.free()
 	var early := Scene.instantiate()
 	root.add_child(early)
+	early.stream.request(Vector2.ZERO, 2026)
 	early.free()
 	print("Alpha checks: %d failures." % failures)
 	quit(1 if failures else 0)
+
+func _wait_for_chunks(scene: Node, count: int) -> void:
+	await process_frame
+	await process_frame
+	var deadline := Time.get_ticks_msec() + 10000
+	while scene.stream.chunks.size() != count and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(scene.stream.chunks.size() == count, "view converges to bounded chunk count")
+
+func _block(chunk: Dictionary, x: int, y: int, z: int) -> int:
+	var offset := y - Generator.MIN_Y
+	return chunk.sections[offset >> 4][((offset & 15) * 16 + z) * 16 + x]
+
+func _test_generation() -> void:
+	check(Generator.chunk_at(Vector2(-0.1, -16.1)) == Vector2i(-1, -2), "coordinates floor below zero")
+	var generator := Generator.new(2026)
+	var started := Time.get_ticks_usec()
+	var left := generator.generate(Vector2i(-1, 0))
+	var right := generator.generate(Vector2i.ZERO)
+	print("Generation and meshing: %.2f ms per chunk (2-chunk sample)" % (
+		(Time.get_ticks_usec() - started) / 2000.0
+	))
+	var reference := Generator.new(2026).generate(Vector2i.ZERO)
+	check(right.sections == reference.sections and right.mesh.vertices == reference.mesh.vertices, "deterministic blocks and geometry")
+	check(right.sections != Generator.new(-42).generate(Vector2i.ZERO).sections, "seed changes terrain")
+	check(right.sections.size() == 4 and right.sections[0].size() == 4096, "four dense subchunks")
+	check(_block(right, 0, Generator.MIN_Y, 0) == Generator.Tile.STONE + 1, "underground stone")
+	var biomes := {}
+	for z in range(-128, 128, 4):
+		for x in range(-128, 128, 4):
+			biomes[generator.column(x, z).y] = true
+	check(biomes.size() == 3, "all three biomes sampled")
+	var woodland := generator.generate(Vector2i(1, -1))
+	var has_wood := false
+	for blocks: PackedByteArray in woodland.sections:
+		has_wood = has_wood or blocks.has(Generator.Tile.WOOD + 1)
+	check(has_wood, "woodland produces trunks")
+	_test_seam(left, right)
+
+func _test_seam(left: Dictionary, right: Dictionary) -> void:
+	var visible := {}
+	for chunk in [left, right]:
+		var positive: bool = chunk.coord.x < 0
+		var normal := Vector3.RIGHT if positive else Vector3.LEFT
+		var boundary := 16.0 if positive else 0.0
+		for i in range(0, chunk.mesh.vertices.size(), 6):
+			var vertex: Vector3 = chunk.mesh.vertices[i]
+			if vertex.x == boundary and chunk.mesh.normals[i] == normal:
+				visible[Vector3i(1 if positive else -1, int(vertex.y) - 1, int(vertex.z) - int(positive))] = true
+	for z in 16:
+		for y in range(Generator.MIN_Y, Generator.MAX_Y + 1):
+			var a := _block(left, 15, y, z) > 0
+			var b := _block(right, 0, y, z) > 0
+			check(visible.has(Vector3i(1, y, z)) == (a and not b), "left-to-right seam face")
+			check(visible.has(Vector3i(-1, y, z)) == (b and not a), "right-to-left seam face")
 
 func _test_pack() -> void:
 	var pack := "user://test_pack_%d" % OS.get_process_id()
