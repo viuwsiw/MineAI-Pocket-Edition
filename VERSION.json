@@ -1,12 +1,12 @@
 {
   "name": "Voxel Foundry",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "channel": "alpha",
-  "tag": "alpha-0.4.0",
+  "tag": "alpha-0.5.0",
   "platforms": [
     "iOS",
     "Windows 11 x64"
   ],
-  "saveSchema": null,
+  "saveSchema": 1,
   "worldGeneratorVersion": 2
 }

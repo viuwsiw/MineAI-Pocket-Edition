@@ -17,7 +17,14 @@
       "glow": "assets/torch_on.png",
       "log_oak_top": "assets/log_oak_top.png"
     },
-    "publicCiIncludesUserTextures": false
+    "publicCiIncludesUserTextures": false,
+    "publicWindowsIncludesUserTextures": false,
+    "menuPanorama": {
+      "file": "assets/menu_landscape.webp",
+      "type": "generated-with-engine",
+      "seed": 2026,
+      "userTextures": false
+    }
   },
   "external": {
     "root": "user://resource_pack",

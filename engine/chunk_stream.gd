@@ -1,5 +1,8 @@
 extends Node3D
 
+signal block_broken(id: int, cell: Vector3i)
+
+const Catalog = preload("res://engine/catalog.gd")
 const Generator = preload("res://engine/world_generator.gd")
 const Light = preload("res://engine/voxel_light.gd")
 const RADIUS := 2
@@ -12,6 +15,7 @@ var faces := 0
 var material: Material
 var water_material: Material
 var edits := {}
+var _edit_chunks := {}
 var _dirty := {}
 var seed := 2026
 
@@ -24,13 +28,7 @@ var _job_generation := -1
 func request(position: Vector2, world_seed: int) -> void:
 	var center := Generator.chunk_at(position)
 	if seed != world_seed:
-		seed = world_seed
-		edits.clear()
-		_dirty.clear()
-		_generation += 1
-		for coord: Vector2i in chunks.keys():
-			_unload(coord)
-		_center = Vector2i(2147483647, 2147483647)
+		reset_world(world_seed)
 	if center != _center:
 		_center = center
 		_reconcile()
@@ -50,12 +48,47 @@ func request(position: Vector2, world_seed: int) -> void:
 		_job_generation = _generation
 		var bounds := Rect2i(coord * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(Light.HALO)
 		var snapshot := {}
-		for cell: Vector3i in edits:
-			if bounds.has_point(Vector2i(cell.x, cell.z)):
-				snapshot[cell] = edits[cell]
+		for z in range(-1, 2):
+			for x in range(-1, 2):
+				for cell: Vector3i in _edit_chunks.get(coord + Vector2i(x, z), {}):
+					if bounds.has_point(Vector2i(cell.x, cell.z)):
+						snapshot[cell] = edits[cell]
 		if _worker.start(func(): return generator.generate(coord, snapshot)) != OK:
 			_install(generator.generate(coord, snapshot))
 		break
+
+func reset_world(world_seed: int, saved_edits: Array = []) -> void:
+	seed = world_seed
+	edits.clear()
+	_edit_chunks.clear()
+	_dirty.clear()
+	_pending.clear()
+	_generation += 1
+	for coord: Vector2i in chunks.keys():
+		_unload(coord)
+	_center = Vector2i(2147483647, 2147483647)
+	for edit: Array in saved_edits:
+		_record_edit(Vector3i(edit[0], edit[1], edit[2]), int(edit[3]))
+
+func pack_edits() -> Array:
+	var result := []
+	for cell: Vector3i in edits:
+		result.append([cell.x, cell.y, cell.z, edits[cell]])
+	return result
+
+func _record_edit(cell: Vector3i, tile: int) -> void:
+	var coord := Generator.chunk_at(Vector2(cell.x, cell.z))
+	if not _edit_chunks.has(coord):
+		_edit_chunks[coord] = {}
+	_edit_chunks[coord][cell] = true
+	edits[cell] = tile
+
+func break_block(cell: Vector3i) -> bool:
+	var original := block_at(cell)
+	if original == Generator.AIR or not set_block(cell, Generator.AIR):
+		return false
+	block_broken.emit(Catalog.item_for_block(original), cell)
+	return true
 
 func _reconcile() -> void:
 	for coord: Vector2i in chunks.keys():
@@ -130,11 +163,13 @@ func block_at(cell: Vector3i) -> int:
 
 func set_block(cell: Vector3i, tile: int) -> bool:
 	var coord := Generator.chunk_at(Vector2(cell.x, cell.z))
-	if tile < Generator.AIR or tile >= Generator.Tile.WOOD_TOP:
+	if tile != Generator.AIR and not Catalog.block_exists(tile):
 		return false
-	if not chunks.has(coord) or cell.y <= Generator.MIN_Y or cell.y > Generator.MAX_Y:
+	if not chunks.has(coord) or absi(cell.x) > Generator.WORLD_LIMIT or absi(cell.z) > Generator.WORLD_LIMIT or cell.y <= Generator.MIN_Y or cell.y > Generator.MAX_Y:
 		return false
-	edits[cell] = tile
+	if block_at(cell) == tile:
+		return false
+	_record_edit(cell, tile)
 	_generation += 1
 	for neighbor: Vector2i in chunks:
 		var bounds := Rect2i(neighbor * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(Light.HALO)
@@ -145,7 +180,7 @@ func set_block(cell: Vector3i, tile: int) -> bool:
 
 func is_solid(cell: Vector3i) -> bool:
 	var tile := block_at(cell)
-	return tile not in [Generator.AIR, Generator.Tile.WATER, Generator.Tile.LAVA]
+	return Catalog.is_solid(tile)
 
 func _unload(coord: Vector2i) -> void:
 	var chunk: Dictionary = chunks[coord]

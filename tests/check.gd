@@ -5,6 +5,8 @@ const Generator = preload("res://engine/world_generator.gd")
 const ChunkStream = preload("res://engine/chunk_stream.gd")
 const Resources = preload("res://engine/resources.gd")
 const Light = preload("res://engine/voxel_light.gd")
+const Catalog = preload("res://engine/catalog.gd")
+const Store = preload("res://engine/world_store.gd")
 const Scene = preload("res://main.tscn")
 
 var failures := 0
@@ -31,7 +33,11 @@ func _run() -> void:
 	check(single.tiles[0] == 1 and single.tiles[12] == 0 and single.tiles[18] == 2, "face textures")
 	_test_pack()
 	var scene := Scene.instantiate()
+	scene.store = Store.new("user://regression-" + str(OS.get_process_id()))
+	scene.touch_enabled = true
 	root.add_child(scene)
+	scene.session.create_requested.emit("Regression world", "2026")
+	check(not scene.world_id.is_empty() and not scene.session.home.visible, "world created through menu")
 	var started_loading := Time.get_ticks_usec()
 	var target_count := (ChunkStream.RADIUS * 2 + 1) ** 2
 	await _wait_for_chunks(scene, target_count)
@@ -244,7 +250,7 @@ func _test_player(scene: Node) -> void:
 	player.rotation.y = -PI * 0.5
 	player.camera.rotation.x = 0.0
 	check(player.edit_block(true, Generator.Tile.WOOD), "place against selected face")
-	check(world.block_at(Vector3i(4, 32, 3)) == Generator.Tile.WOOD, "placed block is queryable immediately")
+	check(world.block_at(Vector3i(4, 32, 3)) == Catalog.WOOD_X, "placed oak records the axis of the face")
 	check(not player.edit_block(true, Generator.Tile.WOOD), "placement overlapping player is rejected")
 	check(player.edit_block(false, Generator.Tile.STONE), "breaking selected block")
 	check(world.block_at(Vector3i(4, 32, 3)) == Generator.AIR, "world edit removes voxel")

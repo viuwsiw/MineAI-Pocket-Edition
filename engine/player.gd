@@ -1,10 +1,12 @@
 extends Node3D
 
+const Catalog = preload("res://engine/catalog.gd")
 const Generator = preload("res://engine/world_generator.gd")
 const HALF_WIDTH := 0.30
 const STANDING_HEIGHT := 1.80
 const CROUCH_HEIGHT := 1.20
 const REACH := 6.0
+const FLIGHT_CEILING := Generator.MAX_Y + 10
 
 var world: Node
 var camera := Camera3D.new()
@@ -15,6 +17,7 @@ var crouch := false
 var jump_requested := false
 var grounded := false
 var swimming := false
+var flying := false
 var height := STANDING_HEIGHT
 var target := {}
 var _outline := MeshInstance3D.new()
@@ -50,24 +53,32 @@ func look(relative: Vector2) -> void:
 	rotation.y -= relative.x * 0.004
 	camera.rotation.x = clampf(camera.rotation.x - relative.y * 0.004, -1.55, 1.55)
 
+func set_flying(enabled: bool) -> void:
+	flying = enabled
+	velocity.y = 0.0
+
 func step(delta: float, input_vector: Vector2) -> void:
 	var coordinate := Generator.chunk_at(Vector2(position.x, position.z))
 	if not world.chunks.has(coordinate):
 		return
-	var desired_height := CROUCH_HEIGHT if crouch else STANDING_HEIGHT
+	var desired_height := CROUCH_HEIGHT if crouch and not flying else STANDING_HEIGHT
 	if not _collides(position, desired_height):
 		height = desired_height
 	camera.position.y = height - 0.16
-	swimming = world.block_at(Vector3i((position + Vector3.UP * 0.85).floor())) == Generator.Tile.WATER
+	swimming = not flying and world.block_at(Vector3i((position + Vector3.UP * 0.85).floor())) == Generator.Tile.WATER
 	var speed := 4.5
-	if swimming or height == CROUCH_HEIGHT:
+	if flying:
+		speed = 11.0 if sprint else 7.0
+	elif swimming or height == CROUCH_HEIGHT:
 		speed = 2.3
 	elif sprint:
 		speed = 7.0
 	var move := basis * Vector3(input_vector.x, 0.0, input_vector.y)
 	velocity.x = move.x * speed
 	velocity.z = move.z * speed
-	if swimming:
+	if flying:
+		velocity.y = (float(jump_requested) - float(crouch)) * 6.0
+	elif swimming:
 		var ascent := 3.0 if jump_requested else -0.75
 		velocity.y = move_toward(velocity.y, ascent, 16.0 * delta)
 	else:
@@ -85,7 +96,7 @@ func step(delta: float, input_vector: Vector2) -> void:
 				continue
 			var next := position
 			next[axis] += amount
-			if _blocked(next):
+			if next.y > FLIGHT_CEILING or _blocked(next):
 				if axis == 1 and amount < 0:
 					grounded = true
 				velocity[axis] = 0.0
@@ -149,7 +160,7 @@ func edit_block(place: bool, tile: int) -> bool:
 		return false
 	var cell: Vector3i = target.cell
 	if not place:
-		return world.set_block(cell, Generator.AIR)
+		return world.break_block(cell)
 	var normal: Vector3i = target.normal
 	if normal == Vector3i.ZERO:
 		return false
@@ -157,4 +168,4 @@ func edit_block(place: bool, tile: int) -> bool:
 	var body := AABB(position - Vector3(HALF_WIDTH, 0.0, HALF_WIDTH), Vector3(HALF_WIDTH * 2.0, height, HALF_WIDTH * 2.0))
 	if body.intersects(AABB(Vector3(cell), Vector3.ONE)):
 		return false
-	return world.set_block(cell, tile)
+	return world.set_block(cell, Catalog.placement_state(tile, normal))

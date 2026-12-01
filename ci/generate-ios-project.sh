@@ -12,7 +12,7 @@ trap 'rm -rf "$stage"' EXIT
 
 cp -R "$root/engine" "$root/main.tscn" "$root/project.godot" "$root/export_presets.cfg" "$stage/"
 mkdir -p "$stage/assets"
-cp "$root/assets/icon.png" "$stage/assets/"
+cp "$root/assets/icon.png" "$root/assets/menu_landscape.webp" "$stage/assets/"
 bundle_textures=true
 # GitHub Actions artifacts can be downloaded by users with access to the repository.
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -32,7 +32,7 @@ content = preset.read_text()
 content = content.replace('application/app_store_team_id=""', f'application/app_store_team_id="{sys.argv[2]}"\napplication/export_project_only=true')
 content = content.replace('application/bundle_identifier="org.voxelfoundry.game"', f'application/bundle_identifier="{sys.argv[3]}"')
 if sys.argv[4] == "false":
-    content = re.sub(r', "res://assets/(?!icon\.png")[^"]+"', "", content)
+    content = re.sub(r', "res://assets/(?!(?:icon\.png|menu_landscape\.webp)")[^"]+"', "", content)
 preset.write_text(content)
 PYTHON
 mkdir -p "$(dirname "$output")"

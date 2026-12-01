@@ -13,6 +13,7 @@ const UVS := [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]
 const TRIANGLES := [0, 1, 2, 0, 2, 3]
 const ALTERNATE := [0, 1, 3, 1, 2, 3]
 const Light = preload("res://engine/voxel_light.gd")
+const Catalog = preload("res://engine/catalog.gd")
 const Resources = preload("res://engine/resources.gd")
 
 static func mesh_data(cells: Dictionary, neighbors: Dictionary = {}, origin := Vector3.ZERO, floor_y := -2147483648, transparent: Array = [], light: Light = null, translucent := false) -> Dictionary:
@@ -37,15 +38,18 @@ static func mesh_data(cells: Dictionary, neighbors: Dictionary = {}, origin := V
 				continue
 			if translucent and neighbor != -1 and tile < neighbor:
 				continue
+			var rotate_uv := false
+			var log_axis := Catalog.log_axis(tile)
 			if tile == 0 and side != 2:
 				tile = 2 if side == 3 else 1
-			elif tile == Resources.WOOD_SIDE and side in [2, 3]:
-				tile = Resources.WOOD_END
+			elif log_axis >= 0:
+				tile = Resources.WOOD_END if direction[log_axis] != 0 else Resources.WOOD_SIDE
+				rotate_uv = tile == Resources.WOOD_SIDE and across[log_axis] != 0
 			var plane := _dot(cell, direction)
 			if not planes.has(plane):
 				planes[plane] = {}
 			var position := Vector2i(_dot(cell, across), _dot(cell, down))
-			planes[plane][position] = {"cell": cell, "tile": tile, "colors": _face_light(cell, side, across, down, light, translucent)}
+			planes[plane][position] = {"cell": cell, "tile": tile, "rotate_uv": rotate_uv, "colors": _face_light(cell, side, across, down, light, translucent)}
 		for plane in planes.values():
 			_emit_plane(plane, geometry, origin, side, Vector3(across), Vector3(down))
 	return geometry
@@ -70,7 +74,7 @@ static func _face_light(cell: Vector3i, side: int, across: Vector3i, down: Vecto
 	return colors
 
 static func _matches(candidate: Dictionary, face: Dictionary) -> bool:
-	return not candidate.is_empty() and candidate.tile == face.tile and candidate.colors == face.colors
+	return not candidate.is_empty() and candidate.tile == face.tile and candidate.rotate_uv == face.rotate_uv and candidate.colors == face.colors
 
 static func _emit_plane(plane: Dictionary, geometry: Dictionary, origin: Vector3, side: int, across: Vector3, down: Vector3) -> void:
 	var keys := plane.keys()
@@ -104,6 +108,6 @@ static func _emit_plane(plane: Dictionary, geometry: Dictionary, origin: Vector3
 			geometry.vertices.append(anchor + across * uv.x + down * uv.y)
 			geometry.normals.append(Vector3(DIRECTIONS[side]))
 			geometry.tiles.append(face.tile)
-			geometry.uvs.append(uv)
+			geometry.uvs.append(Vector2(uv.y, uv.x) if face.rotate_uv else uv)
 			geometry.tile_uvs.append(Vector2(face.tile, 0))
 			geometry.colors.append(colors[index])

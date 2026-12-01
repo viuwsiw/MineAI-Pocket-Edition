@@ -4,13 +4,16 @@ config_version=5
 config/name="Voxel Foundry"
 config/icon="res://assets/icon.png"
 run/main_scene="res://main.tscn"
-config/version="0.4.0-alpha"
+config/version="0.5.0-alpha"
 
 [display]
 window/size/viewport_width=960
 window/size/viewport_height=540
 window/stretch/mode="canvas_items"
 window/handheld/orientation=4
+
+[input_devices]
+pointing/emulate_mouse_from_touch.windows=false
 
 [physics]
 common/physics_ticks_per_second=60

@@ -10,6 +10,7 @@ var _origin := Vector2.ZERO
 var _offset := Vector2.ZERO
 var _jump := false
 var _jump_touch := -1
+var _fly: Button
 var _buttons := HBoxContainer.new()
 
 func _ready() -> void:
@@ -21,7 +22,7 @@ func _ready() -> void:
 	_buttons.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_buttons.offset_right = -20
 	_buttons.offset_bottom = -18
-	for title in ["Run", "Crouch", "Jump", "Break", "Place"]:
+	for title in ["Run", "Crouch", "Fly", "Jump", "Break", "Place"]:
 		var button := Button.new()
 		button.text = title
 		button.custom_minimum_size = Vector2(57, 48)
@@ -36,6 +37,10 @@ func _ready() -> void:
 			"Crouch":
 				button.toggle_mode = true
 				button.toggled.connect(func(on: bool): player.crouch = on)
+			"Fly":
+				_fly = button
+				button.toggle_mode = true
+				button.toggled.connect(player.set_flying)
 			"Jump":
 				button.button_down.connect(func(): _jump = true; player.jump_requested = true)
 				button.button_up.connect(func(): _jump = false)
@@ -47,6 +52,14 @@ func _ready() -> void:
 func update_jump() -> void:
 	if _jump:
 		player.jump_requested = true
+
+func set_flight_indicator(enabled: bool) -> void:
+	_fly.set_pressed_no_signal(enabled)
+
+func clear_toggles() -> void:
+	for button: Button in _buttons.get_children():
+		if button.toggle_mode:
+			button.set_pressed_no_signal(false)
 
 func reset_input() -> void:
 	_stick = -1
@@ -80,7 +93,7 @@ func _input(event: InputEvent) -> void:
 
 func _activate_touch_button(button: Button, index: int) -> void:
 	match button.text:
-		"Run", "Crouch":
+		"Run", "Crouch", "Fly":
 			button.button_pressed = not button.button_pressed
 		"Jump":
 			_jump_touch = index
