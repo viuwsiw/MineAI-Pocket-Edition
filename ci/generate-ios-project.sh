@@ -10,7 +10,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-cp -R "$root/engine" "$root/assets" "$root/main.tscn" "$root/project.godot" "$root/export_presets.cfg" "$stage/"
+cp -R "$root/engine" "$root/main.tscn" "$root/project.godot" "$root/export_presets.cfg" "$stage/"
+mkdir -p "$stage/assets"
+cp "$root/assets/icon.png" "$stage/assets/"
 python3 - "$stage/export_presets.cfg" "$team_id" "$bundle_id" <<'PY'
 from pathlib import Path
 import sys
