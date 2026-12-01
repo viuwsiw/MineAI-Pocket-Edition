@@ -7,8 +7,10 @@ const MAX_Y := 47
 const SECTION_COUNT := 4
 const WORLD_LIMIT := 1_000_000
 const TREE_RADIUS := 2
+const WATER_LEVEL := 5
+const AIR := -1
 
-enum Tile { GRASS, GRASS_SIDE, DIRT, STONE, SAND, WOOD, LEAVES }
+enum Tile { GRASS, GRASS_SIDE, DIRT, STONE, SAND, WOOD, LEAVES, WATER }
 enum Biome { MEADOW, WOODLAND, DUNES }
 
 var elevation := FastNoiseLite.new()
@@ -38,7 +40,7 @@ func column(x: int, z: int) -> Vector2i:
 	var detail := elevation.get_noise_2d(x * 3 + 73, z * 3 - 61)
 	return Vector2i(8 + roundi(relief * 14.0 + detail * 3.0), biome)
 
-func generate(coord: Vector2i) -> Dictionary:
+func generate(coord: Vector2i, edits: Dictionary = {}) -> Dictionary:
 	var origin := coord * SIZE
 	var bounds := Rect2i(origin, Vector2i(SIZE, SIZE))
 	var halo := bounds.grow(1)
@@ -56,6 +58,8 @@ func generate(coord: Vector2i) -> Dictionary:
 				if y >= surface.x - 3:
 					tile = Tile.SAND if surface.y == Biome.DUNES else (Tile.GRASS if y == surface.x else Tile.DIRT)
 				cells[Vector3i(x, y, z)] = tile
+			for y in range(surface.x + 1, WATER_LEVEL + 1):
+				cells[Vector3i(x, y, z)] = Tile.WATER
 	for origin_cell: Vector2i in columns:
 		var surface: Vector2i = columns[origin_cell]
 		var distribution := vegetation.get_noise_2d(origin_cell.x, origin_cell.y)
@@ -65,12 +69,18 @@ func generate(coord: Vector2i) -> Dictionary:
 			var shrub := Vector3i(origin_cell.x, surface.x + 1, origin_cell.y)
 			if not cells.has(shrub):
 				cells[shrub] = Tile.LEAVES
+	for cell: Vector3i in edits:
+		if edits[cell] == AIR:
+			cells.erase(cell)
+		else:
+			cells[cell] = edits[cell]
 	var sections: Array[PackedByteArray] = []
 	for section in SECTION_COUNT:
 		var blocks := PackedByteArray()
 		blocks.resize(SIZE * SIZE * SIZE)
 		sections.append(blocks)
 	var local := {}
+	var water := {}
 	for cell: Vector3i in cells:
 		if not bounds.has_point(Vector2i(cell.x, cell.z)):
 			continue
@@ -78,8 +88,16 @@ func generate(coord: Vector2i) -> Dictionary:
 		var section := offset.y >> 4
 		var index := (offset.y & 15) * SIZE * SIZE + offset.z * SIZE + offset.x
 		sections[section][index] = cells[cell] + 1
-		local[cell] = cells[cell]
-	return {"coord": coord, "sections": sections, "mesh": Terrain.mesh_data(local, cells, Vector3(origin.x, 0, origin.y), MIN_Y)}
+		if cells[cell] == Tile.WATER:
+			water[cell] = Tile.WATER
+		else:
+			local[cell] = cells[cell]
+	var mesh_origin := Vector3(origin.x, 0, origin.y)
+	return {
+		"coord": coord, "sections": sections,
+		"mesh": Terrain.mesh_data(local, cells, mesh_origin, MIN_Y, Tile.WATER),
+		"water": Terrain.mesh_data(water, cells, mesh_origin, MIN_Y)
+	}
 
 func _plant_tree(cells: Dictionary, halo: Rect2i, root: Vector2i, height: int) -> void:
 	for y in range(height + 1, height + 5):

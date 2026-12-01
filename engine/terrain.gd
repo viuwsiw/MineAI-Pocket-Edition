@@ -14,7 +14,7 @@ const TRIANGLES := [0, 1, 2, 0, 2, 3]
 
 const Resources = preload("res://engine/resources.gd")
 
-static func mesh_data(cells: Dictionary, neighbors: Dictionary = {}, origin := Vector3.ZERO, floor_y := -2147483648) -> Dictionary:
+static func mesh_data(cells: Dictionary, neighbors: Dictionary = {}, origin := Vector3.ZERO, floor_y := -2147483648, transparent_tile := -1) -> Dictionary:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tiles := PackedInt32Array()
@@ -23,7 +23,8 @@ static func mesh_data(cells: Dictionary, neighbors: Dictionary = {}, origin := V
 	for cell: Vector3i in cells:
 		for side in DIRECTIONS.size():
 			var direction: Vector3i = DIRECTIONS[side]
-			if (cell.y == floor_y and side == 3) or occupancy.has(cell + direction):
+			var neighbor: int = occupancy.get(cell + direction, -1)
+			if (cell.y == floor_y and side == 3) or (neighbor != -1 and neighbor != transparent_tile):
 				continue
 			var tile: int = cells[cell]
 			if tile == 0 and side != 2:

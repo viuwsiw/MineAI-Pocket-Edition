@@ -2,19 +2,25 @@ extends RefCounted
 
 const TILE := 16
 const MAX_IMAGE_BYTES := 1024 * 1024
-const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand", "log_oak", "leaves_oak"]
+const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand", "log_oak", "leaves_oak", "water_still"]
+const BUNDLED := [
+	"grass_top.png", "grass_side.tga", "dirt.png", "cobblestone.png", "",
+	"log_oak.png", "leaves_oak_opaque.png", "water_still.png"
+]
 const PALETTE := [
 	Color("#64aa76"), Color("#598875"), Color("#93624d"),
-	Color("#8193aa"), Color("#e5ba79"), Color("#9b704d"), Color("#3d8953")
+	Color("#8193aa"), Color("#e5ba79"), Color("#9b704d"), Color("#3d8953"), Color("#506faf")
 ]
 
 var atlas: ImageTexture
 var imported := 0
+var bundled := 0
 
-func reload(pack: String) -> void:
+func reload(pack: String, use_bundled := true) -> void:
 	var image := Image.create_empty(TILE * KEYS.size(), TILE, false, Image.FORMAT_RGBA8)
 	var entries: Dictionary = {}
 	imported = 0
+	bundled = 0
 	if not pack.is_empty():
 		var manifest := FileAccess.open(pack.path_join("textures/terrain_texture.json"), FileAccess.READ)
 		if manifest and manifest.get_length() <= MAX_IMAGE_BYTES:
@@ -25,10 +31,49 @@ func reload(pack: String) -> void:
 		var tile := _load_tile(pack, entries.get(KEYS[index]))
 		if tile:
 			imported += 1
-		else:
+			tile = _prepare_tile(tile, index)
+		elif use_bundled:
+			tile = _bundled_tile(index)
+			if tile:
+				bundled += 1
+		if not tile:
 			tile = _fallback(index)
 		image.blit_rect(tile, Rect2i(0, 0, TILE, TILE), Vector2i(index * TILE, 0))
 	atlas = ImageTexture.create_from_image(image)
+
+func _bundled_tile(index: int) -> Image:
+	if BUNDLED[index].is_empty():
+		return null
+	var path := "res://assets/" + String(BUNDLED[index])
+	if not ResourceLoader.exists(path):
+		return null
+	var texture := load(path) as Texture2D
+	if texture == null:
+		return null
+	var image := texture.get_image()
+	if image == null or image.is_empty():
+		return null
+	image = _prepare_tile(image, index)
+	if index in [0, 1, 6]:
+		var tint := Color(0.65, 1.0, 0.62)
+		for y in TILE:
+			for x in TILE:
+				var pixel := image.get_pixel(x, y)
+				image.set_pixel(x, y, pixel * tint)
+	if index == 1:
+		var soil := _bundled_tile(2)
+		if soil == null:
+			soil = _fallback(2)
+		soil.blend_rect(image, Rect2i(0, 0, TILE, TILE), Vector2i.ZERO)
+		return soil
+	return image
+
+func _prepare_tile(image: Image, index: int) -> Image:
+	if index == 7 and image.get_height() > image.get_width():
+		image = image.get_region(Rect2i(0, 0, image.get_width(), image.get_width()))
+	image.convert(Image.FORMAT_RGBA8)
+	image.resize(TILE, TILE, Image.INTERPOLATE_NEAREST)
+	return image
 
 func _load_tile(pack: String, entry: Variant) -> Image:
 	if not entry is Dictionary:
@@ -59,8 +104,6 @@ func _load_tile(pack: String, entry: Variant) -> Image:
 		var image := Image.new()
 		var result := image.load_png_from_buffer(bytes) if candidate.ends_with(".png") else image.load_tga_from_buffer(bytes)
 		if result == OK:
-			image.convert(Image.FORMAT_RGBA8)
-			image.resize(TILE, TILE, Image.INTERPOLATE_NEAREST)
 			return image
 	return null
 

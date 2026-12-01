@@ -6,6 +6,9 @@ const RADIUS := 2
 var chunks := {}
 var faces := 0
 var material: Material
+var water_material: Material
+var edits := {}
+var _dirty := {}
 var seed := 2026
 
 var _center := Vector2i(2147483647, 2147483647)
@@ -18,6 +21,8 @@ func request(position: Vector2, world_seed: int) -> void:
 	var center := Generator.chunk_at(position)
 	if seed != world_seed:
 		seed = world_seed
+		edits.clear()
+		_dirty.clear()
 		_generation += 1
 		for coord: Vector2i in chunks.keys():
 			_unload(coord)
@@ -31,14 +36,21 @@ func request(position: Vector2, world_seed: int) -> void:
 		var data: Dictionary = _worker.wait_to_finish()
 		if _job_generation == _generation and _within_view(data.coord):
 			_install(data)
+		elif _within_view(data.coord) and not _pending.has(data.coord):
+			_pending.append(data.coord)
 	while not _pending.is_empty():
 		var coord: Vector2i = _pending.pop_front()
-		if chunks.has(coord):
+		if chunks.has(coord) and not _dirty.has(coord):
 			continue
 		var generator := Generator.new(seed)
 		_job_generation = _generation
-		if _worker.start(func(): return generator.generate(coord)) != OK:
-			_install(generator.generate(coord))
+		var bounds := Rect2i(coord * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(1)
+		var snapshot := {}
+		for cell: Vector3i in edits:
+			if bounds.has_point(Vector2i(cell.x, cell.z)):
+				snapshot[cell] = edits[cell]
+		if _worker.start(func(): return generator.generate(coord, snapshot)) != OK:
+			_install(generator.generate(coord, snapshot))
 		break
 
 func _reconcile() -> void:
@@ -49,7 +61,7 @@ func _reconcile() -> void:
 	for z in range(-RADIUS, RADIUS + 1):
 		for x in range(-RADIUS, RADIUS + 1):
 			var coord := _center + Vector2i(x, z)
-			if not chunks.has(coord):
+			if not chunks.has(coord) or _dirty.has(coord):
 				_pending.append(coord)
 	_pending.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return a.distance_squared_to(_center) < b.distance_squared_to(_center)
@@ -60,7 +72,22 @@ func _within_view(coord: Vector2i) -> bool:
 	return offset.x <= RADIUS and offset.y <= RADIUS
 
 func _install(data: Dictionary) -> void:
-	var geometry: Dictionary = data.mesh
+	var coord: Vector2i = data.coord
+	if chunks.has(coord):
+		_unload(coord)
+	_dirty.erase(coord)
+	var node := Node3D.new()
+	node.position = Vector3(coord.x * Generator.SIZE, 0, coord.y * Generator.SIZE)
+	add_child(node)
+	_add_surface(node, data.mesh, material)
+	_add_surface(node, data.water, water_material)
+	var count: int = (data.mesh.vertices.size() + data.water.vertices.size()) / 6
+	chunks[coord] = {"node": node, "sections": data.sections, "faces": count}
+	faces += count
+
+func _add_surface(parent: Node3D, geometry: Dictionary, surface_material: Material) -> void:
+	if geometry.vertices.is_empty():
+		return
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = geometry.vertices
@@ -68,14 +95,43 @@ func _install(data: Dictionary) -> void:
 	arrays[Mesh.ARRAY_TEX_UV] = geometry.uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, material)
+	mesh.surface_set_material(0, surface_material)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
-	node.position = Vector3(data.coord.x * Generator.SIZE, 0, data.coord.y * Generator.SIZE)
-	add_child(node)
-	var count: int = geometry.vertices.size() / 6
-	chunks[data.coord] = {"node": node, "sections": data.sections, "faces": count}
-	faces += count
+	parent.add_child(node)
+
+func block_at(cell: Vector3i) -> int:
+	if cell.y < Generator.MIN_Y:
+		return Generator.Tile.STONE
+	if cell.y > Generator.MAX_Y:
+		return Generator.AIR
+	if edits.has(cell):
+		return edits[cell]
+	var coord := Generator.chunk_at(Vector2(cell.x, cell.z))
+	if not chunks.has(coord):
+		return Generator.AIR
+	var x := cell.x - coord.x * Generator.SIZE
+	var z := cell.z - coord.y * Generator.SIZE
+	var y := cell.y - Generator.MIN_Y
+	return chunks[coord].sections[y >> 4][((y & 15) * 16 + z) * 16 + x] - 1
+
+func set_block(cell: Vector3i, tile: int) -> bool:
+	var coord := Generator.chunk_at(Vector2(cell.x, cell.z))
+	if not chunks.has(coord) or cell.y <= Generator.MIN_Y or cell.y > Generator.MAX_Y:
+		return false
+	edits[cell] = tile
+	_generation += 1
+	for z in [-1, 0, 1]:
+		for x in [-1, 0, 1]:
+			var neighbor := Generator.chunk_at(Vector2(cell.x + x, cell.z + z))
+			if chunks.has(neighbor):
+				_dirty[neighbor] = true
+	_reconcile()
+	return true
+
+func is_solid(cell: Vector3i) -> bool:
+	var tile := block_at(cell)
+	return tile != Generator.AIR and tile != Generator.Tile.WATER
 
 func _unload(coord: Vector2i) -> void:
 	var chunk: Dictionary = chunks[coord]

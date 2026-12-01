@@ -3,7 +3,16 @@
     "type": "generated",
     "generator": "engine/resources.gd",
     "tileSize": 16,
-    "appIcon": "assets/icon.png"
+    "appIcon": "assets/icon.png",
+    "userTextures": {
+      "grass_top": "assets/grass_top.png",
+      "grass_side": "assets/grass_side.tga",
+      "dirt": "assets/dirt.png",
+      "stone": "assets/cobblestone.png",
+      "log_oak": "assets/log_oak.png",
+      "leaves_oak": "assets/leaves_oak_opaque.png",
+      "water_still": "assets/water_still.png"
+    }
   },
   "external": {
     "root": "user://resource_pack",
@@ -19,7 +28,8 @@
       "stone",
       "sand",
       "log_oak",
-      "leaves_oak"
+      "leaves_oak",
+      "water_still"
     ]
   }
 }

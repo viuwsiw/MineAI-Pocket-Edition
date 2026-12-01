@@ -14,3 +14,5 @@ build/
 *.zip
 
 dist/
+
+assets/*.import

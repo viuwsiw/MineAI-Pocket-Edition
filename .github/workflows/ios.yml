@@ -1,8 +1,6 @@
 name: Build iOS IPA
 
 on:
-  push:
-    tags: ['alpha-*', 'beta-*', 'release-*']
   workflow_dispatch:
 
 permissions:

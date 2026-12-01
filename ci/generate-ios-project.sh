@@ -12,7 +12,9 @@ trap 'rm -rf "$stage"' EXIT
 
 cp -R "$root/engine" "$root/main.tscn" "$root/project.godot" "$root/export_presets.cfg" "$stage/"
 mkdir -p "$stage/assets"
-cp "$root/assets/icon.png" "$stage/assets/"
+for texture in icon.png grass_top.png grass_side.tga dirt.png cobblestone.png log_oak.png leaves_oak_opaque.png water_still.png; do
+  cp "$root/assets/$texture" "$stage/assets/"
+done
 python3 - "$stage/export_presets.cfg" "$team_id" "$bundle_id" <<'PY'
 from pathlib import Path
 import sys

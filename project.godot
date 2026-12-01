@@ -4,7 +4,7 @@ config_version=5
 config/name="Voxel Foundry"
 config/icon="res://assets/icon.png"
 run/main_scene="res://main.tscn"
-config/version="0.2.0-alpha"
+config/version="0.3.0-alpha"
 
 [display]
 window/size/viewport_width=960
@@ -13,7 +13,7 @@ window/stretch/mode="canvas_items"
 window/handheld/orientation=4
 
 [physics]
-common/physics_ticks_per_second=20
+common/physics_ticks_per_second=60
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

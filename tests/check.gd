@@ -34,7 +34,7 @@ func _run() -> void:
 	var target_count := (ChunkStream.RADIUS * 2 + 1) ** 2
 	await _wait_for_chunks(scene, target_count)
 	var initial: Dictionary = scene.stream.chunks.get(Vector2i.ZERO, {})
-	check(not initial.is_empty() and scene.camera.current, "primary scene has origin mesh and active camera")
+	check(not initial.is_empty() and scene.player.camera.current, "primary scene has origin mesh and active player camera")
 	print("Initial streaming: %d chunks, %d faces, %.2f ms" % [
 		scene.stream.chunks.size(), scene.stream.faces, (Time.get_ticks_usec() - started_loading) / 1000.0
 	])
@@ -48,6 +48,8 @@ func _run() -> void:
 	var atlas: ImageTexture = scene.material.albedo_texture
 	scene._run_command("reload")
 	check(scene.material.albedo_texture != atlas, "console applies fresh atlas")
+	check(scene.resources.bundled == 7, "seven uploaded assets loaded")
+	scene._run_command("overview")
 	var drag := InputEventScreenDrag.new()
 	drag.index = 2
 	drag.screen_relative = Vector2(32, 0)
@@ -88,6 +90,22 @@ func _run() -> void:
 	for entry: Dictionary in scene.stream.chunks.values():
 		face_total += entry.faces
 	check(face_total == scene.stream.faces, "face counters match resident chunks")
+	scene._run_command("overview")
+	scene._run_command("pause")
+	_test_player(scene)
+	var updated := Vector3i(3, 31, 3)
+	var update_deadline := Time.get_ticks_msec() + 3000
+	while scene.stream._dirty.has(Vector2i.ZERO) and Time.get_ticks_msec() < update_deadline:
+		await process_frame
+	check(not scene.stream._dirty.has(Vector2i.ZERO), "edited chunk was remeshed")
+	var remeshed: Dictionary = scene.stream.chunks[Vector2i.ZERO]
+	check(_block(remeshed, updated.x, updated.y, updated.z) == Generator.Tile.WATER + 1, "remeshed section incorporates edits")
+	scene._run_command("goto 1024 1024")
+	await _wait_for_chunks(scene, target_count)
+	scene._run_command("goto 0 0")
+	await _wait_for_chunks(scene, target_count)
+	check(scene.stream.block_at(updated) == Generator.Tile.WATER, "edits survive unload and reload")
+	scene._run_command("resume")
 	if DisplayServer.get_name() != "headless":
 		var started := Time.get_ticks_usec()
 		var frames := Engine.get_process_frames()
@@ -103,7 +121,7 @@ func _run() -> void:
 				var color := frame.get_pixel(x, y)
 				if color.g > color.r + 0.06 and color.g > color.b + 0.06:
 					green_pixels += 1
-		check(green_pixels > 100, "rendered green terrain below HUD")
+		check(green_pixels > 100, "rendered uploaded and tinted terrain below HUD")
 		if OS.get_environment("FOUNDRY_SCREENSHOT") != "":
 			check(frame.save_png(OS.get_environment("FOUNDRY_SCREENSHOT")) == OK, "screenshot saved")
 	print("Scene telemetry: ", scene.monitor.ram_usage(), ", ", scene.monitor.cpu_load(), ", ", Engine.get_frames_per_second(), " FPS")
@@ -114,6 +132,80 @@ func _run() -> void:
 	early.free()
 	print("Alpha checks: %d failures." % failures)
 	quit(1 if failures else 0)
+
+func _test_player(scene: Node) -> void:
+	var player: Node = scene.player
+	var world: Node = scene.stream
+	for x in range(1, 7):
+		for z in range(1, 7):
+			check(world.set_block(Vector3i(x, 30, z), Generator.Tile.STONE), "test platform block placed")
+	for y in [31, 32]:
+		check(world.set_block(Vector3i(5, y, 3), Generator.Tile.STONE), "test wall block placed")
+	player.position = Vector3(3.5, 33, 3.5)
+	player.rotation = Vector3.ZERO
+	player.camera.rotation = Vector3.ZERO
+	for i in 90:
+		player.step(1.0 / 60.0, Vector2.ZERO)
+	check(player.grounded and is_equal_approx(roundf(player.position.y), 31.0), "gravity and floor collision")
+	player.jump_requested = true
+	player.step(1.0 / 60.0, Vector2.ZERO)
+	check(player.velocity.y > 0, "jump launches grounded player")
+	for i in 90:
+		player.step(1.0 / 60.0, Vector2.ZERO)
+	var controls: Node = scene.controls
+	var touch := InputEventScreenTouch.new()
+	touch.index = 3
+	touch.pressed = true
+	touch.position = Vector2(90, 445)
+	controls._unhandled_input(touch)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 3
+	drag.position = touch.position - Vector2(0, 40)
+	controls._unhandled_input(drag)
+	check(player.joystick.y < -0.5, "touch joystick produces movement")
+	touch.index = 7
+	touch.position = Vector2(610, 190)
+	controls._unhandled_input(touch)
+	drag.index = 7
+	drag.screen_relative = Vector2(21, 12)
+	controls._unhandled_input(drag)
+	check(player.rotation.y < 0 and player.camera.rotation.x < 0, "second touch aims while moving")
+	controls.reset_input()
+	check(player.joystick == Vector2.ZERO, "releasing controls clears joystick")
+	player.rotation = Vector3.ZERO
+	player.camera.rotation = Vector3.ZERO
+	var start_z: float = player.position.z
+	player.step(1.0 / 60.0, Vector2.UP)
+	var walk: float = absf(player.position.z - start_z)
+	player.sprint = true
+	start_z = player.position.z
+	player.step(1.0 / 60.0, Vector2.UP)
+	check(absf(player.position.z - start_z) > walk, "sprint increases horizontal speed")
+	player.sprint = false
+	player.position.z = 3.5
+	player.crouch = true
+	player.step(1.0 / 60.0, Vector2.ZERO)
+	check(is_equal_approx(player.height, 1.2), "crouch reduces collision height")
+	player.crouch = false
+	player.step(1.0 / 60.0, Vector2.ZERO)
+	for i in 60:
+		player.step(1.0 / 60.0, Vector2.RIGHT)
+	check(player.position.x < 4.71 and player.position.x > 4.5, "wall blocks horizontal motion")
+	player.position = Vector3(3.5, 31.01, 3.5)
+	player.rotation.y = -PI * 0.5
+	var hit: Dictionary = player.raycast(player.camera.global_position, -player.camera.global_basis.z)
+	check(hit.get("cell") == Vector3i(5, 32, 3) and hit.get("normal") == Vector3i.LEFT, "voxel raycast finds wall and hit face")
+	check(player.edit_block(true, Generator.Tile.WOOD), "place against selected face")
+	check(world.block_at(Vector3i(4, 32, 3)) == Generator.Tile.WOOD, "placed block is queryable immediately")
+	check(not player.edit_block(true, Generator.Tile.WOOD), "placement overlapping player is rejected")
+	check(player.edit_block(false, Generator.Tile.STONE), "breaking selected block")
+	check(world.block_at(Vector3i(4, 32, 3)) == Generator.AIR, "world edit removes voxel")
+	check(world.set_block(Vector3i(3, 31, 3), Generator.Tile.WATER), "test water placed")
+	player.velocity = Vector3.ZERO
+	player.jump_requested = true
+	player.step(1.0 / 60.0, Vector2.ZERO)
+	check(player.swimming and player.velocity.y > 0.0, "water is traversable and jump input swims upward")
+	scene._teleport(Vector2.ZERO)
 
 func _wait_for_chunks(scene: Node, count: int) -> void:
 	await process_frame
@@ -159,16 +251,18 @@ func _test_seam(left: Dictionary, right: Dictionary) -> void:
 		var positive: bool = chunk.coord.x < 0
 		var normal := Vector3.RIGHT if positive else Vector3.LEFT
 		var boundary := 16.0 if positive else 0.0
-		for i in range(0, chunk.mesh.vertices.size(), 6):
-			var vertex: Vector3 = chunk.mesh.vertices[i]
-			if vertex.x == boundary and chunk.mesh.normals[i] == normal:
-				visible[Vector3i(1 if positive else -1, int(vertex.y) - 1, int(vertex.z) - int(positive))] = true
+		for geometry in [chunk.mesh, chunk.water]:
+			for i in range(0, geometry.vertices.size(), 6):
+				var vertex: Vector3 = geometry.vertices[i]
+				if vertex.x == boundary and geometry.normals[i] == normal:
+					visible[Vector3i(1 if positive else -1, int(vertex.y) - 1, int(vertex.z) - int(positive))] = true
 	for z in 16:
 		for y in range(Generator.MIN_Y, Generator.MAX_Y + 1):
-			var a := _block(left, 15, y, z) > 0
-			var b := _block(right, 0, y, z) > 0
-			check(visible.has(Vector3i(1, y, z)) == (a and not b), "left-to-right seam face")
-			check(visible.has(Vector3i(-1, y, z)) == (b and not a), "right-to-left seam face")
+			var a := _block(left, 15, y, z)
+			var b := _block(right, 0, y, z)
+			var water := Generator.Tile.WATER + 1
+			check(visible.has(Vector3i(1, y, z)) == (a > 0 and (b == 0 or (a != water and b == water))), "left-to-right seam face")
+			check(visible.has(Vector3i(-1, y, z)) == (b > 0 and (a == 0 or (b != water and a == water))), "right-to-left seam face")
 
 func _test_pack() -> void:
 	var pack := "user://test_pack_%d" % OS.get_process_id()
