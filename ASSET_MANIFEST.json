@@ -1,0 +1,13 @@
+{
+  "bundled": {
+    "type": "generated",
+    "generator": "engine/resources.gd",
+    "tileSize": 16
+  },
+  "external": {
+    "root": "user://resource_pack",
+    "index": "textures/terrain_texture.json",
+    "formats": ["PNG", "TGA 2.0"],
+    "keys": ["grass_top", "grass_side", "dirt", "stone", "sand"]
+  }
+}

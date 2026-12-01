@@ -1,0 +1,14 @@
+.godot/
+build/
+*.pck
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+.env*
+*.mcpack
+*.mcaddon
+*.zip

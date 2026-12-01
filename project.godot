@@ -1,0 +1,21 @@
+config_version=5
+
+[application]
+config/name="Voxel Foundry"
+run/main_scene="res://main.tscn"
+config/version="0.1.0-alpha"
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=540
+window/stretch/mode="canvas_items"
+window/handheld/orientation=4
+
+[physics]
+common/physics_ticks_per_second=20
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="mobile"
+rendering_device/driver.ios="metal"
+environment/defaults/default_clear_color=Color(0.13, 0.19, 0.27, 1)

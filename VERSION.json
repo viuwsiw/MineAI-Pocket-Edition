@@ -1,0 +1,8 @@
+{
+  "name": "Voxel Foundry",
+  "version": "0.1.0",
+  "channel": "alpha",
+  "tag": "alpha-0.1.0",
+  "platforms": ["iOS"],
+  "saveSchema": null
+}
