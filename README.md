@@ -4,7 +4,7 @@
 
 ## Сборка
 
-На macOS установите Xcode, Godot 4.7.2 и шаблоны экспорта той же версии. Откройте `project.godot`, затем **Project → Export → iOS**. Укажите Apple Team ID и замените `org.voxelfoundry.game` на зарегистрированный Bundle Identifier. Экспортируйте проект, откройте его в Xcode, настройте подпись и запустите на устройстве. Профиль использует горизонтальную ориентацию, рендерер Mobile и Metal.
+На macOS установите Xcode с iOS SDK 26 или новее, Godot 4.7.2 и шаблоны экспорта той же версии. Откройте `project.godot`, затем **Project → Export → iOS**. Укажите Apple Team ID и замените `org.voxelfoundry.game` на зарегистрированный Bundle Identifier. Экспортируйте проект, откройте его в Xcode, настройте подпись и запустите на устройстве. Профиль использует горизонтальную ориентацию, рендерер Mobile и Metal.
 
 ### GitHub Actions
 

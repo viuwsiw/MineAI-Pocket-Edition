@@ -130,7 +130,7 @@ jobs:
           app="$archive/Products/Applications/VoxelFoundry.app"
           test -f "$app/Info.plist"
           executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")"
-          lipo -verify_arch arm64 "$app/$executable"
+          lipo "$app/$executable" -verify_arch arm64
           if [[ "$SIGNING_TYPE" == signed ]]; then
             test -f "$app/embedded.mobileprovision"
             codesign --verify --deep --strict "$app"
