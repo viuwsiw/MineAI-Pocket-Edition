@@ -1,7 +1,11 @@
 extends Node3D
 
 const Generator = preload("res://engine/world_generator.gd")
+const Light = preload("res://engine/voxel_light.gd")
 const RADIUS := 2
+const MAX_RADIUS := 5
+
+var radius := RADIUS
 
 var chunks := {}
 var faces := 0
@@ -44,7 +48,7 @@ func request(position: Vector2, world_seed: int) -> void:
 			continue
 		var generator := Generator.new(seed)
 		_job_generation = _generation
-		var bounds := Rect2i(coord * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(1)
+		var bounds := Rect2i(coord * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(Light.HALO)
 		var snapshot := {}
 		for cell: Vector3i in edits:
 			if bounds.has_point(Vector2i(cell.x, cell.z)):
@@ -58,8 +62,8 @@ func _reconcile() -> void:
 		if not _within_view(coord):
 			_unload(coord)
 	_pending.clear()
-	for z in range(-RADIUS, RADIUS + 1):
-		for x in range(-RADIUS, RADIUS + 1):
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
 			var coord := _center + Vector2i(x, z)
 			if not chunks.has(coord) or _dirty.has(coord):
 				_pending.append(coord)
@@ -69,7 +73,12 @@ func _reconcile() -> void:
 
 func _within_view(coord: Vector2i) -> bool:
 	var offset := (coord - _center).abs()
-	return offset.x <= RADIUS and offset.y <= RADIUS
+	return offset.x <= radius and offset.y <= radius
+
+func set_radius(value: int) -> void:
+	radius = clampi(value, 1, MAX_RADIUS)
+	if _center.x != 2147483647:
+		_reconcile()
 
 func _install(data: Dictionary) -> void:
 	var coord: Vector2i = data.coord
@@ -93,11 +102,15 @@ func _add_surface(parent: Node3D, geometry: Dictionary, surface_material: Materi
 	arrays[Mesh.ARRAY_VERTEX] = geometry.vertices
 	arrays[Mesh.ARRAY_NORMAL] = geometry.normals
 	arrays[Mesh.ARRAY_TEX_UV] = geometry.uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = geometry.tile_uvs
+	arrays[Mesh.ARRAY_COLOR] = geometry.colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, surface_material)
 	var node := MeshInstance3D.new()
+	# Godot frustum-culls each surface against its ArrayMesh bounds.
 	node.mesh = mesh
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(node)
 
 func block_at(cell: Vector3i) -> int:
@@ -117,21 +130,22 @@ func block_at(cell: Vector3i) -> int:
 
 func set_block(cell: Vector3i, tile: int) -> bool:
 	var coord := Generator.chunk_at(Vector2(cell.x, cell.z))
+	if tile < Generator.AIR or tile >= Generator.Tile.WOOD_TOP:
+		return false
 	if not chunks.has(coord) or cell.y <= Generator.MIN_Y or cell.y > Generator.MAX_Y:
 		return false
 	edits[cell] = tile
 	_generation += 1
-	for z in [-1, 0, 1]:
-		for x in [-1, 0, 1]:
-			var neighbor := Generator.chunk_at(Vector2(cell.x + x, cell.z + z))
-			if chunks.has(neighbor):
-				_dirty[neighbor] = true
+	for neighbor: Vector2i in chunks:
+		var bounds := Rect2i(neighbor * Generator.SIZE, Vector2i.ONE * Generator.SIZE).grow(Light.HALO)
+		if bounds.has_point(Vector2i(cell.x, cell.z)):
+			_dirty[neighbor] = true
 	_reconcile()
 	return true
 
 func is_solid(cell: Vector3i) -> bool:
 	var tile := block_at(cell)
-	return tile != Generator.AIR and tile != Generator.Tile.WATER
+	return tile not in [Generator.AIR, Generator.Tile.WATER, Generator.Tile.LAVA]
 
 func _unload(coord: Vector2i) -> void:
 	var chunk: Dictionary = chunks[coord]

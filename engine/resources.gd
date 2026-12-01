@@ -2,14 +2,17 @@ extends RefCounted
 
 const TILE := 16
 const MAX_IMAGE_BYTES := 1024 * 1024
-const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand", "log_oak", "leaves_oak", "water_still"]
+const WOOD_SIDE := 5
+const WOOD_END := 11
+const KEYS := ["grass_top", "grass_side", "dirt", "stone", "sand", "log_oak", "leaves_oak", "water_still", "lava_still", "glass", "glow", "log_oak_top"]
 const BUNDLED := [
 	"grass_top.png", "grass_side.tga", "dirt.png", "cobblestone.png", "",
-	"log_oak.png", "leaves_oak_opaque.png", "water_still.png"
+	"log_oak.png", "leaves_oak_opaque.png", "water_still.png",
+	"lava_still.png", "glass.png", "torch_on.png", "log_oak_top.png"
 ]
 const PALETTE := [
 	Color("#64aa76"), Color("#598875"), Color("#93624d"),
-	Color("#8193aa"), Color("#e5ba79"), Color("#9b704d"), Color("#3d8953"), Color("#506faf")
+	Color("#8193aa"), Color("#e5ba79"), Color("#9b704d"), Color("#3d8953"), Color("#506faf"), Color("#ff6022"), Color("#b7e9ef"), Color("#ffc66a"), Color("#b99462")
 ]
 
 var atlas: ImageTexture
@@ -66,10 +69,14 @@ func _bundled_tile(index: int) -> Image:
 			soil = _fallback(2)
 		soil.blend_rect(image, Rect2i(0, 0, TILE, TILE), Vector2i.ZERO)
 		return soil
+	if index == 10:
+		var base := _fallback(index)
+		base.blend_rect(image, Rect2i(0, 0, TILE, TILE), Vector2i.ZERO)
+		return base
 	return image
 
 func _prepare_tile(image: Image, index: int) -> Image:
-	if index == 7 and image.get_height() > image.get_width():
+	if index in [7, 8] and image.get_height() > image.get_width():
 		image = image.get_region(Rect2i(0, 0, image.get_width(), image.get_width()))
 	image.convert(Image.FORMAT_RGBA8)
 	image.resize(TILE, TILE, Image.INTERPOLATE_NEAREST)
@@ -117,9 +124,8 @@ func _fallback(index: int) -> Image:
 			if index == 1 and y >= 4:
 				base = PALETTE[2]
 			var shade := random.randf_range(0.83, 1.16)
-			image.set_pixel(x, y, Color(base.r * shade, base.g * shade, base.b * shade))
+			var alpha := 1.0
+			if index == 9:
+				alpha = 0.75 if x in [0, TILE - 1] or y in [0, TILE - 1] else 0.12
+			image.set_pixel(x, y, Color(base.r * shade, base.g * shade, base.b * shade, alpha))
 	return image
-
-static func uv(index: int, corner: Vector2) -> Vector2:
-	var pixel := Vector2(index * TILE, 0) + Vector2(0.5, 0.5) + corner * (TILE - 1)
-	return pixel / Vector2(TILE * KEYS.size(), TILE)

@@ -5,14 +5,18 @@ const Generator = preload("res://engine/world_generator.gd")
 const ChunkStream = preload("res://engine/chunk_stream.gd")
 const Player = preload("res://engine/player.gd")
 const TouchControls = preload("res://engine/touch_controls.gd")
-const COMMANDS := "help / pause / resume / reload / pack / seed N / goto X Z / cruise / overview / tile N"
+const Atmosphere = preload("res://engine/atmosphere.gd")
+const OPAQUE = preload("res://engine/terrain_opaque.gdshader")
+const TRANSPARENT = preload("res://engine/terrain_transparent.gdshader")
+const COMMANDS := "help / pause / resume / reload / pack / seed N / goto X Z / cruise / overview / tile N / distance N / time 0..1"
 const Monitor = preload("res://engine/monitor.gd")
 const PACK := "user://resource_pack"
 
 var resources := Resources.new()
 var monitor := Monitor.new()
-var material := StandardMaterial3D.new()
-var water := StandardMaterial3D.new()
+var material := ShaderMaterial.new()
+var water := ShaderMaterial.new()
+var atmosphere := Atmosphere.new()
 var player := Player.new()
 var controls := TouchControls.new()
 var crosshair := Label.new()
@@ -37,11 +41,11 @@ var cruising := false
 
 func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(PACK)
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	water.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water.albedo_color = Color(0.65, 0.83, 1.0, 0.69)
-	water.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.shader = OPAQUE
+	water.shader = TRANSPARENT
+	atmosphere.materials.assign([material, water])
+	add_child(atmosphere)
+	_set_distance(ChunkStream.RADIUS)
 	_reload()
 	stream.material = material
 	stream.water_material = water
@@ -51,29 +55,28 @@ func _ready() -> void:
 	player.position = _spawn_at(focus)
 	add_child(player)
 	player.camera.current = true
-	camera.far = 140.0
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-52, -30, 0)
-	add_child(light)
-	var world := WorldEnvironment.new()
-	world.environment = Environment.new()
-	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	world.environment.ambient_light_color = Color("#d5e7ff")
-	world.environment.ambient_light_energy = 0.65
-	add_child(world)
 	_create_hud()
 	overview_height = generator.column(0, 0).x
 	_position_camera(0.0)
 
 func _reload() -> void:
 	resources.reload(PACK)
-	material.albedo_texture = resources.atlas
-	water.albedo_texture = resources.atlas
+	for surface in [material, water]:
+		surface.set_shader_parameter("atlas", resources.atlas)
+		surface.set_shader_parameter("tile_count", float(Resources.KEYS.size()))
+
+func _set_distance(radius: int) -> void:
+	stream.set_radius(radius)
+	atmosphere.set_radius(stream.radius, Generator.SIZE)
+	var far_distance := float((stream.radius + 2) * Generator.SIZE)
+	camera.far = far_distance
+	player.camera.far = far_distance
 
 func _physics_process(delta: float) -> void:
 	if paused:
 		return
 	ticks += 1
+	atmosphere.tick(delta)
 	if overview:
 		angle += delta * 0.14
 		if cruising:
@@ -102,12 +105,13 @@ func _process(delta: float) -> void:
 	stream.request(focus, world_seed)
 	if overview:
 		_position_camera(delta)
+	atmosphere.position = camera.global_position if overview else player.camera.global_position
 	player.update_target(not overview and not console.visible)
 	refresh += delta
 	if refresh >= 0.5:
 		refresh = 0.0
 		var chunk := Generator.chunk_at(focus)
-		status.text = "VOXEL FOUNDRY / ALPHA 0.3.0\n%d FPS   CPU %s   RAM %s\nTick %d   Chunks %d   Faces %d\nSeed %d   X %.0f   Z %.0f   Chunk %d, %d\nPack %d   Assets %d   Block %s" % [
+		status.text = "VOXEL FOUNDRY / ALPHA 0.4.0\n%d FPS   CPU %s   RAM %s\nTick %d   Chunks %d   Quads %d\nSeed %d   X %.0f   Z %.0f   Chunk %d, %d\nPack %d   Assets %d   Block %s" % [
 			Engine.get_frames_per_second(), monitor.cpu_load(), monitor.ram_usage(),
 			ticks, stream.chunks.size(), stream.faces, world_seed, focus.x, focus.y, chunk.x, chunk.y,
 			resources.imported, resources.bundled, Resources.KEYS[selected_tile]
@@ -246,11 +250,24 @@ func _run_command(value: String) -> void:
 		"overview":
 			_set_overview(not overview)
 		"tile":
-			if words.size() == 2 and words[1].is_valid_int() and words[1].to_int() in [0, 2, 3, 4, 5, 6]:
+			if words.size() == 2 and words[1].is_valid_int() and words[1].to_int() in [0, 2, 3, 4, 5, 6, 8, 9, 10]:
 				selected_tile = words[1].to_int()
 				output.text = "Selected " + Resources.KEYS[selected_tile]
 			else:
-				output.text = "Tile IDs: 0 grass, 2 dirt, 3 stone, 4 sand, 5 wood, 6 leaves"
+				output.text = "Tile IDs: 0 grass, 2 dirt, 3 stone, 4 sand, 5 wood, 6 leaves, 8 lava, 9 glass, 10 light"
+		"distance":
+			if words.size() == 2 and words[1].is_valid_int() and words[1].to_int() in range(1, ChunkStream.MAX_RADIUS + 1):
+				_set_distance(words[1].to_int())
+				output.text = "Render distance: %d chunks." % stream.radius
+			else:
+				output.text = "Usage: distance 1–%d" % ChunkStream.MAX_RADIUS
+		"time":
+			if words.size() == 2 and words[1].is_valid_float() and words[1].to_float() >= 0.0 and words[1].to_float() <= 1.0:
+				atmosphere.phase = fposmod(words[1].to_float(), 1.0)
+				atmosphere.refresh()
+				output.text = "Day phase: %.2f" % atmosphere.phase
+			else:
+				output.text = "Usage: time 0–1 (0.25 midday, 0.75 midnight)"
 		_:
 			output.text = "Unknown command."
 

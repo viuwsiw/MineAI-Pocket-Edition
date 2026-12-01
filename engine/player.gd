@@ -22,7 +22,6 @@ var _outline := MeshInstance3D.new()
 func _ready() -> void:
 	add_child(camera)
 	camera.position.y = height - 0.16
-	camera.far = 140.0
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	for axis in 3:
@@ -38,10 +37,12 @@ func _ready() -> void:
 	mesh.surface_end()
 	var outline_material := StandardMaterial3D.new()
 	outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	outline_material.albedo_color = Color("#fff3c4")
+	outline_material.albedo_color = Color.BLACK
 	_outline.mesh = mesh
 	_outline.material_override = outline_material
 	_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_outline.top_level = true
+	outline_material.disable_fog = true
 	add_child(_outline)
 	_outline.hide()
 
@@ -132,7 +133,7 @@ func raycast(origin: Vector3, direction: Vector3) -> Dictionary:
 	var normal := Vector3i.ZERO
 	var distance := 0.0
 	while distance <= REACH:
-		if world.is_solid(cell):
+		if world.is_solid(cell) or world.block_at(cell) == Generator.Tile.LAVA:
 			return {"cell": cell, "normal": normal}
 		var axis := boundary.min_axis_index()
 		distance = boundary[axis]

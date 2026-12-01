@@ -11,8 +11,13 @@
       "stone": "assets/cobblestone.png",
       "log_oak": "assets/log_oak.png",
       "leaves_oak": "assets/leaves_oak_opaque.png",
-      "water_still": "assets/water_still.png"
-    }
+      "water_still": "assets/water_still.png",
+      "lava_still": "assets/lava_still.png",
+      "glass": "assets/glass.png",
+      "glow": "assets/torch_on.png",
+      "log_oak_top": "assets/log_oak_top.png"
+    },
+    "publicCiIncludesUserTextures": false
   },
   "external": {
     "root": "user://resource_pack",
@@ -29,7 +34,11 @@
       "sand",
       "log_oak",
       "leaves_oak",
-      "water_still"
+      "water_still",
+      "lava_still",
+      "glass",
+      "glow",
+      "log_oak_top"
     ]
   }
 }

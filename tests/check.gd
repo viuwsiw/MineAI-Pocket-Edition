@@ -4,6 +4,7 @@ const Terrain = preload("res://engine/terrain.gd")
 const Generator = preload("res://engine/world_generator.gd")
 const ChunkStream = preload("res://engine/chunk_stream.gd")
 const Resources = preload("res://engine/resources.gd")
+const Light = preload("res://engine/voxel_light.gd")
 const Scene = preload("res://main.tscn")
 
 var failures := 0
@@ -17,11 +18,12 @@ func check(condition: bool, label: String) -> void:
 		printerr("FAIL: ", label)
 
 func _run() -> void:
+	_test_lighting()
 	_test_generation()
 	var single := Terrain.mesh_data({Vector3i.ZERO: 0})
-	var pair := Terrain.mesh_data({Vector3i.ZERO: 0, Vector3i.RIGHT: 3})
+	var pair := Terrain.mesh_data({Vector3i.ZERO: 3, Vector3i.RIGHT: 3})
 	check(single.vertices.size() == 36, "six exposed faces")
-	check(pair.vertices.size() == 60, "adjacent faces removed")
+	check(pair.vertices.size() == 36 and pair.uvs.has(Vector2(2, 1)), "greedy prism with repeatable UVs")
 	for i in range(0, single.vertices.size(), 3):
 		var a: Vector3 = single.vertices[i + 1] - single.vertices[i]
 		var b: Vector3 = single.vertices[i + 2] - single.vertices[i]
@@ -35,7 +37,7 @@ func _run() -> void:
 	await _wait_for_chunks(scene, target_count)
 	var initial: Dictionary = scene.stream.chunks.get(Vector2i.ZERO, {})
 	check(not initial.is_empty() and scene.player.camera.current, "primary scene has origin mesh and active player camera")
-	print("Initial streaming: %d chunks, %d faces, %.2f ms" % [
+	print("Initial streaming: %d chunks, %d quads, %.2f ms" % [
 		scene.stream.chunks.size(), scene.stream.faces, (Time.get_ticks_usec() - started_loading) / 1000.0
 	])
 	scene._run_command("pause")
@@ -45,10 +47,10 @@ func _run() -> void:
 	scene._run_command("resume")
 	await create_timer(0.15).timeout
 	check(scene.ticks > tick, "console resume")
-	var atlas: ImageTexture = scene.material.albedo_texture
+	var atlas: ImageTexture = scene.material.get_shader_parameter("atlas")
 	scene._run_command("reload")
-	check(scene.material.albedo_texture != atlas, "console applies fresh atlas")
-	check(scene.resources.bundled == 7, "seven uploaded assets loaded")
+	check(scene.material.get_shader_parameter("atlas") != atlas, "console applies fresh atlas")
+	check(scene.resources.bundled == 11, "eleven uploaded assets loaded")
 	scene._run_command("overview")
 	var drag := InputEventScreenDrag.new()
 	drag.index = 2
@@ -86,6 +88,15 @@ func _run() -> void:
 	await create_timer(0.2).timeout
 	check(scene.focus.length() > 0.1, "cruise moves focus")
 	scene._run_command("cruise")
+	scene._run_command("time 0.75")
+	check(scene.atmosphere.daylight < 0.01 and scene.atmosphere.sun_direction.y < -0.9, "night and moon")
+	scene._run_command("time 0.25")
+	check(scene.atmosphere.daylight > 0.99 and scene.atmosphere.sun_direction.y > 0.9, "day and sun")
+	scene._run_command("distance 1")
+	await _wait_for_chunks(scene, 9)
+	check(scene.atmosphere.fog_end == 15.0 and scene.player.camera.far == 48.0, "distance controls fog and camera")
+	scene._run_command("distance 2")
+	await _wait_for_chunks(scene, target_count)
 	var face_total := 0
 	for entry: Dictionary in scene.stream.chunks.values():
 		face_total += entry.faces
@@ -93,6 +104,16 @@ func _run() -> void:
 	scene._run_command("overview")
 	scene._run_command("pause")
 	_test_player(scene)
+	var source := Vector3i(15, 35, 0)
+	var receiver := Vector3i(16, 34, 0)
+	check(scene.stream.set_block(receiver, Generator.Tile.STONE), "prepare receiver across chunk border")
+	check(scene.stream.set_block(source, Generator.Tile.LAVA), "place lava across chunk border")
+	check(scene.stream._dirty.has(Vector2i.RIGHT), "neighbor chunk invalidated by light-radius edit")
+	await _wait_for_mesh(scene, Vector2i.RIGHT)
+	check(_max_block_light(scene, Vector2i.RIGHT) > 0.85, "neighbor chunk surface receives lava light")
+	check(scene.stream.set_block(source, Generator.AIR), "remove lava")
+	await _wait_for_mesh(scene, Vector2i.RIGHT)
+	check(_max_block_light(scene, Vector2i.RIGHT) == 0.0, "neighbor rerenders after removing light source")
 	var updated := Vector3i(3, 31, 3)
 	var update_deadline := Time.get_ticks_msec() + 3000
 	while scene.stream._dirty.has(Vector2i.ZERO) and Time.get_ticks_msec() < update_deadline:
@@ -107,6 +128,7 @@ func _run() -> void:
 	check(scene.stream.block_at(updated) == Generator.Tile.WATER, "edits survive unload and reload")
 	scene._run_command("resume")
 	if DisplayServer.get_name() != "headless":
+		scene._run_command("time 0.25")
 		var started := Time.get_ticks_usec()
 		var frames := Engine.get_process_frames()
 		await create_timer(2.0).timeout
@@ -124,6 +146,20 @@ func _run() -> void:
 		check(green_pixels > 100, "rendered uploaded and tinted terrain below HUD")
 		if OS.get_environment("FOUNDRY_SCREENSHOT") != "":
 			check(frame.save_png(OS.get_environment("FOUNDRY_SCREENSHOT")) == OK, "screenshot saved")
+		scene._run_command("pause")
+		scene._run_command("time 0.75")
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var night := root.get_texture().get_image()
+		check(frame.get_pixel(frame.get_width() - 70, 38).get_luminance() >
+			night.get_pixel(night.get_width() - 70, 38).get_luminance() + 0.15, "night sky is visibly darker than day")
+		var visible := root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)
+		scene.player.camera.rotation.x = 1.54
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var looking_up := root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)
+		check(looking_up < visible, "renderer frustum excludes terrain when looking up")
+		scene._run_command("resume")
 	print("Scene telemetry: ", scene.monitor.ram_usage(), ", ", scene.monitor.cpu_load(), ", ", Engine.get_frames_per_second(), " FPS")
 	scene.free()
 	var early := Scene.instantiate()
@@ -195,6 +231,18 @@ func _test_player(scene: Node) -> void:
 	player.rotation.y = -PI * 0.5
 	var hit: Dictionary = player.raycast(player.camera.global_position, -player.camera.global_basis.z)
 	check(hit.get("cell") == Vector3i(5, 32, 3) and hit.get("normal") == Vector3i.LEFT, "voxel raycast finds wall and hit face")
+	player.update_target(true)
+	var outline: MeshInstance3D = player._outline
+	var selected_transform := outline.global_transform
+	check(outline.visible and selected_transform.origin == Vector3(5.5, 32.5, 3.5), "outline locks to block center")
+	var outline_material := outline.material_override as StandardMaterial3D
+	check(outline_material.albedo_color == Color.BLACK, "outline uses black material")
+	player.rotation.y += 0.10
+	player.camera.rotation.x += 0.02
+	player.update_target(true)
+	check(outline.visible and outline.global_transform.is_equal_approx(selected_transform), "outline does not rotate with player")
+	player.rotation.y = -PI * 0.5
+	player.camera.rotation.x = 0.0
 	check(player.edit_block(true, Generator.Tile.WOOD), "place against selected face")
 	check(world.block_at(Vector3i(4, 32, 3)) == Generator.Tile.WOOD, "placed block is queryable immediately")
 	check(not player.edit_block(true, Generator.Tile.WOOD), "placement overlapping player is rejected")
@@ -207,6 +255,22 @@ func _test_player(scene: Node) -> void:
 	check(player.swimming and player.velocity.y > 0.0, "water is traversable and jump input swims upward")
 	scene._teleport(Vector2.ZERO)
 
+func _wait_for_mesh(scene: Node, coord: Vector2i) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while scene.stream._dirty.has(coord) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(not scene.stream._dirty.has(coord), "dirty chunk converged")
+
+func _max_block_light(scene: Node, coord: Vector2i) -> float:
+	var chunk: Dictionary = scene.stream.chunks[coord]
+	var node := chunk.node as Node3D
+	var surface := node.get_child(0) as MeshInstance3D
+	var arrays := surface.mesh.surface_get_arrays(0)
+	var brightest := 0.0
+	for color: Color in arrays[Mesh.ARRAY_COLOR]:
+		brightest = maxf(brightest, color.g)
+	return brightest
+
 func _wait_for_chunks(scene: Node, count: int) -> void:
 	await process_frame
 	await process_frame
@@ -218,6 +282,36 @@ func _wait_for_chunks(scene: Node, count: int) -> void:
 func _block(chunk: Dictionary, x: int, y: int, z: int) -> int:
 	var offset := y - Generator.MIN_Y
 	return chunk.sections[offset >> 4][((offset & 15) * 16 + z) * 16 + x]
+
+func _test_lighting() -> void:
+	var emitter := Vector3i(15, 2, 0)
+	var ceiling := Vector3i(17, 4, 0)
+	var cells := {emitter: Generator.Tile.GLOW, ceiling: Generator.Tile.STONE}
+	var bounds := Rect2i(12, -3, 10, 7)
+	var light := Light.new(bounds, 0, 7, cells, Generator.TRANSPARENT, Generator.EMITTERS)
+	check(light.sky_at(Vector3i(17, 5, 0)) == 15, "direct sky")
+	check(light.sky_at(Vector3i(17, 3, 0)) == 14, "sky spreads under overhang")
+	check(light.block_at(Vector3i(16, 2, 0)) == 14, "block emission crosses chunk coordinate")
+	check(light.block_at(Vector3i(17, 2, 0)) == 13, "block light attenuates")
+	cells[Vector3i(16, 2, 0)] = Generator.Tile.GLASS
+	light = Light.new(bounds, 0, 7, cells, Generator.TRANSPARENT, Generator.EMITTERS)
+	check(light.block_at(Vector3i(17, 2, 0)) == 13, "glass passes light")
+	cells[Vector3i(16, 2, 0)] = Generator.Tile.STONE
+	light = Light.new(bounds, 0, 7, cells, Generator.TRANSPARENT, Generator.EMITTERS)
+	check(light.block_at(Vector3i(17, 2, 0)) == 11, "block light travels around stone")
+	cells.erase(emitter)
+	light = Light.new(bounds, 0, 7, cells, Generator.TRANSPARENT, Generator.EMITTERS)
+	check(light.block_at(Vector3i(17, 2, 0)) == 0, "removing source clears block light")
+	var shaded := Terrain.mesh_data({ceiling + Vector3i.LEFT + Vector3i.DOWN: 3}, cells, Vector3.ZERO, -1, [], light)
+	var has_ao := false
+	for color: Color in shaded.colors:
+		has_ao = has_ao or color.b < 0.99
+	check(has_ao, "voxel neighbors darken corners")
+	var glass := {Vector3i.ZERO: Generator.Tile.GLASS, Vector3i.RIGHT: Generator.Tile.GLASS}
+	var transparent := Terrain.mesh_data(glass, glass, Vector3.ZERO, -1, Generator.TRANSPARENT, null, true)
+	check(transparent.vertices.size() == 36, "glass interior faces removed")
+	var lava := Light.new(bounds, 0, 7, {emitter: Generator.Tile.LAVA}, Generator.TRANSPARENT, Generator.EMITTERS)
+	check(lava.block_at(emitter + Vector3i.RIGHT) == 14, "lava emits light")
 
 func _test_generation() -> void:
 	check(Generator.chunk_at(Vector2(-0.1, -16.1)) == Vector2i(-1, -2), "coordinates floor below zero")
@@ -254,8 +348,21 @@ func _test_seam(left: Dictionary, right: Dictionary) -> void:
 		for geometry in [chunk.mesh, chunk.water]:
 			for i in range(0, geometry.vertices.size(), 6):
 				var vertex: Vector3 = geometry.vertices[i]
-				if vertex.x == boundary and geometry.normals[i] == normal:
-					visible[Vector3i(1 if positive else -1, int(vertex.y) - 1, int(vertex.z) - int(positive))] = true
+				if vertex.x != boundary or geometry.normals[i] != normal:
+					continue
+				var min_y := int(vertex.y)
+				var max_y := min_y
+				var min_z := int(vertex.z)
+				var max_z := min_z
+				for corner in range(i + 1, i + 6):
+					var point: Vector3 = geometry.vertices[corner]
+					min_y = mini(min_y, int(point.y))
+					max_y = maxi(max_y, int(point.y))
+					min_z = mini(min_z, int(point.z))
+					max_z = maxi(max_z, int(point.z))
+				for z in range(min_z, max_z):
+					for y in range(min_y, max_y):
+						visible[Vector3i(1 if positive else -1, y, z)] = true
 	for z in 16:
 		for y in range(Generator.MIN_Y, Generator.MAX_Y + 1):
 			var a := _block(left, 15, y, z)

@@ -12,19 +12,29 @@ trap 'rm -rf "$stage"' EXIT
 
 cp -R "$root/engine" "$root/main.tscn" "$root/project.godot" "$root/export_presets.cfg" "$stage/"
 mkdir -p "$stage/assets"
-for texture in icon.png grass_top.png grass_side.tga dirt.png cobblestone.png log_oak.png leaves_oak_opaque.png water_still.png; do
-  cp "$root/assets/$texture" "$stage/assets/"
-done
-python3 - "$stage/export_presets.cfg" "$team_id" "$bundle_id" <<'PY'
+cp "$root/assets/icon.png" "$stage/assets/"
+bundle_textures=true
+# GitHub Actions artifacts can be downloaded by users with access to the repository.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  bundle_textures=false
+else
+  for texture in grass_top.png grass_side.tga dirt.png cobblestone.png log_oak.png leaves_oak_opaque.png water_still.png lava_still.png glass.png torch_on.png log_oak_top.png; do
+    cp "$root/assets/$texture" "$stage/assets/"
+  done
+fi
+python3 - "$stage/export_presets.cfg" "$team_id" "$bundle_id" "$bundle_textures" <<'PYTHON'
 from pathlib import Path
+import re
 import sys
 
 preset = Path(sys.argv[1])
 content = preset.read_text()
 content = content.replace('application/app_store_team_id=""', f'application/app_store_team_id="{sys.argv[2]}"\napplication/export_project_only=true')
 content = content.replace('application/bundle_identifier="org.voxelfoundry.game"', f'application/bundle_identifier="{sys.argv[3]}"')
+if sys.argv[4] == "false":
+    content = re.sub(r', "res://assets/(?!icon\.png")[^"]+"', "", content)
 preset.write_text(content)
-PY
+PYTHON
 mkdir -p "$(dirname "$output")"
 "${GODOT_BIN:-godot}" --headless --path "$stage" --export-debug iOS "$output"
 test -f "${output%.ipa}.xcodeproj/project.pbxproj"
