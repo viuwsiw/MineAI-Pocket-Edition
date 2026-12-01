@@ -17,6 +17,37 @@ jobs:
       IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'org.voxelfoundry.game' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode with iOS SDK 26+
+        shell: bash
+        run: |
+          set -euo pipefail
+          developer_dir="$(python3 - <<'PYTHON'
+          from pathlib import Path
+          import re
+          import subprocess
+
+          choices = []
+          for app in Path("/Applications").glob("Xcode*.app"):
+              developer = app / "Contents" / "Developer"
+              xcodebuild = developer / "usr" / "bin" / "xcodebuild"
+              if not xcodebuild.exists():
+                  continue
+              result = subprocess.run(
+                  [str(xcodebuild), "-version", "-sdk", "iphoneos", "SDKVersion"],
+                  capture_output=True, text=True, check=False,
+              )
+              version = result.stdout.strip()
+              if result.returncode == 0 and re.fullmatch(r"\d+(?:\.\d+)*", version):
+                  choices.append((tuple(map(int, version.split("."))), developer))
+          candidates = [(sdk, path) for sdk, path in choices if sdk[0] >= 26]
+          if not candidates:
+              raise SystemExit(f"iOS SDK 26 or newer is required. Installed SDKs: {choices}")
+          print(max(candidates, key=lambda candidate: candidate[0])[1])
+          PYTHON
+          )"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+          DEVELOPER_DIR="$developer_dir" xcrun --sdk iphoneos --show-sdk-version
       - name: Install Godot and iOS export template
         shell: bash
         run: |
